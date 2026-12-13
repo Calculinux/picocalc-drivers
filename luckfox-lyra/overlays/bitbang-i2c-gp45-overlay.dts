@@ -1,0 +1,105 @@
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/*
+ * Device tree overlay for a bitbanged I2C bus on the PicoCalc side header
+ *
+ * The PicoCalc side header exposes the Luckfox Lyra RMII0 test pads.
+ * GP4/GP5 map to the RK3506 rm_io0/rm_io1 pads = GPIO0_A0/GPIO0_A1,
+ * which are unused by the Calculinux base DTB.
+ *
+ *   PicoCalc GP4 -> Lyra RMIO0 -> GPIO0_A0 -> SCL
+ *   PicoCalc GP5 -> Lyra RMIO1 -> GPIO0_A1 -> SDA
+ *
+ * Uses the kernel i2c-gpio bitbang driver (CONFIG_I2C_GPIO=y, already
+ * enabled in the Calculinux kernel) and pins the bus to /dev/i2c-4 via
+ * the i2c4 alias so the number stays stable as other overlays come and
+ * go.
+ *
+ * I2C is open-drain and needs pull-ups: external 4.7k-10k resistors to
+ * 3V3 are strongly recommended; the pinctrl group additionally enables
+ * the SoC's weak internal pull-up as a fallback for short, light buses.
+ *
+ * i2c-gpio,delay-us is roughly half the bit period: 5 us gives ~100 kHz.
+ * Drop to 2 us for ~250 kHz on short wiring.
+ *
+ * Attach child devices as subnodes below i2c_gpio_gp45 (see the
+ * ds3231-rtc overlay for the pattern) or drive the bus from userspace
+ * through /dev/i2c-4.
+ *
+ * IMPORTANT: this overlay adds a new pinctrl group, so it must be
+ * applied through the FIT merge-at-boot path
+ * (/etc/device-tree-overlays.conf). A runtime ConfigFS apply loads the
+ * i2c-gpio node but the pinctrl group is not available at probe time
+ * on this kernel, and the i2c4 alias is ignored there as well
+ * (of_alias_scan only runs at FDT unflatten), so the bus would get a
+ * dynamic number too.
+ */
+
+/ {
+    compatible = "rockchip,rk3506";
+
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            /* i2c-gpio bitbang bus on PicoCalc GP4/GP5; creates /dev/i2c-4 */
+            i2c_gpio_gp45: i2c-gpio-gp45 {
+                compatible = "i2c-gpio";
+                #address-cells = <1>;
+                #size-cells = <0>;
+                status = "okay";
+
+                pinctrl-names = "default";
+                pinctrl-0 = <&gp45_i2c_pins>;
+
+                /* Binding (i2c-gpio.yaml): both signals flagged
+                 * ACTIVE_HIGH|OPEN_DRAIN; the signals are open drain. */
+                scl-gpios = <&gpio0 RK_PA0 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+                sda-gpios = <&gpio0 RK_PA1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+
+                i2c-gpio,delay-us = <5>;   /* ~100 kHz */
+            };
+        };
+    };
+
+    /*
+     * Pin mux/pulls for GP4/GP5. Wrapped in a function node to match
+     * the rk3506 pinctrl layout:
+     *   &pinctrl { <function> { <group> { rockchip,pins = ... } } }
+     */
+    fragment@1 {
+        target = <&pinctrl>;
+        __overlay__ {
+            gp45_i2c {
+                gp45_i2c_pins: gp45-i2c-pins {
+                    /*
+                     * Format: <bank RK_Pxy RK_FUNC_GPIO &pull_config>
+                     */
+                    rockchip,pins =
+                        /* SCL - PicoCalc GP4 / Lyra RMIO0 */
+                        <0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_up>,
+                        /* SDA - PicoCalc GP5 / Lyra RMIO1 */
+                        <0 RK_PA1 RK_FUNC_GPIO &pcfg_pull_up>;
+                };
+            };
+        };
+    };
+
+    /*
+     * Fixed bus number: i2c-gpio takes its number from the i2cN alias.
+     * The alias value must be the node's path in the MERGED DTB as a
+     * literal string: a &label reference compiles to an overlay-internal
+     * "/fragment@N/__overlay__/..." path that fdtoverlay grafts verbatim,
+     * leaving the alias dangling (of_alias_scan drops unresolvable
+     * aliases and i2c-gpio falls back to a dynamic number).
+     */
+    fragment@2 {
+        target-path = "/aliases";
+        __overlay__ {
+            i2c4 = "/i2c-gpio-gp45";
+        };
+    };
+};

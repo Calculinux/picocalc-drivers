@@ -1,8 +1,10 @@
 cru
+gpio0
 gpio3
 i2c2
 pcfg_pull_down
 pcfg_pull_none
+pcfg_pull_up
 pinctrl
 pwm0_4ch_0
 pwm0_4ch_1
