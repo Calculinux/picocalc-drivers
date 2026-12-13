@@ -26,11 +26,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout repository
+    # PRs: check out the PR merge ref (actions/checkout default). The old
+    # ref: github.head_ref fetched that branch name from the BASE repository,
+    # which fails for PRs whose head lives on a fork. A merge-ref checkout
+    # is all the staleness check needs.
+    - name: Checkout pull request
+      if: github.event_name == 'pull_request'
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    # push/workflow_dispatch: check out the branch head so the auto-commit
+    # step can push the regenerated list back to main.
+    - name: Checkout branch head
+      if: github.event_name != 'pull_request'
       uses: actions/checkout@v4
       with:
         # Full checkout so we can push commits back
-        ref: ${{ github.head_ref || github.ref_name }}
+        ref: ${{ github.ref_name }}
         token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Install dependencies
